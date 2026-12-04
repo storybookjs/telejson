@@ -439,6 +439,17 @@ const tests = ({ stringify, parse }) => {
     expect(parsed.date).toBeInstanceOf(Date);
   });
 
+  it.each(['2019-01-01', 'not-a-date'])(
+    'keeps %s returned by a custom Date toJSON as a string',
+    (serialized) => {
+      const date = new Date('2019-01-01T12:00:00.000Z');
+      date.toJSON = () => serialized;
+
+      expect(parse(stringify({ date }))).toEqual({ date: serialized });
+      expect(parse(stringify({ date }, { allowDate: false }))).toEqual({ date: serialized });
+    }
+  );
+
   it('allowDate: false drops Dates but keeps ISO strings', () => {
     const data = { isoString: '2019-01-01T00:00:00.000Z', date: new Date('2019-01-01T00:00:00.000Z') };
 

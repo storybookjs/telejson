@@ -7,6 +7,8 @@ import { extractEventHiddenProperties } from './dom-event';
 
 const isObject = isObjectAny as <T = object>(val: any) => val is T;
 
+const dateFormat = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
+
 export interface Options {
   allowRegExp: boolean;
   allowSymbol: boolean;
@@ -113,8 +115,8 @@ export const replacer = function replacer(options: Options): any {
       }
 
       if (typeof value === 'string') {
-        // Date#toJSON already ran, so look at the original value to tell a Date from a string.
-        if (this[key] instanceof Date) {
+        // Only tag a real Date whose toJSON result has the existing timestamp format.
+        if (this[key] instanceof Date && dateFormat.test(value)) {
           if (!options.allowDate) {
             return undefined;
           }
