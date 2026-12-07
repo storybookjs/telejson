@@ -429,6 +429,35 @@ const tests = ({ stringify, parse }) => {
 
     expect(stringified).toMatchInlineSnapshot(`"{"instance":{"__isClassInstance__":true,"__className__":"Thing","token":"_duplicate_[\\"instance\\"]"}}"`);
   });
+
+  it('a string in ISO date format stays a string', () => {
+    const data = { isoString: '2019-01-01T00:00:00.000Z', date: new Date('2019-01-01T00:00:00.000Z') };
+
+    const parsed = parse(stringify(data));
+
+    expect(parsed.isoString).toBe('2019-01-01T00:00:00.000Z');
+    expect(parsed.date).toBeInstanceOf(Date);
+  });
+
+  it.each(['2019-01-01', 'not-a-date'])(
+    'keeps %s returned by a custom Date toJSON as a string',
+    (serialized) => {
+      const date = new Date('2019-01-01T12:00:00.000Z');
+      date.toJSON = () => serialized;
+
+      expect(parse(stringify({ date }))).toEqual({ date: serialized });
+      expect(parse(stringify({ date }, { allowDate: false }))).toEqual({ date: serialized });
+    }
+  );
+
+  it('allowDate: false drops Dates but keeps ISO strings', () => {
+    const data = { isoString: '2019-01-01T00:00:00.000Z', date: new Date('2019-01-01T00:00:00.000Z') };
+
+    const stringified = stringify(data, { allowDate: false });
+
+    expect(stringified).toEqual('{"isoString":"2019-01-01T00:00:00.000Z"}');
+  });
+
 };
 
 describe('Dist', () => {

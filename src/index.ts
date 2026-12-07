@@ -115,7 +115,8 @@ export const replacer = function replacer(options: Options): any {
       }
 
       if (typeof value === 'string') {
-        if (dateFormat.test(value)) {
+        // Only tag a real Date whose toJSON result has the existing timestamp format.
+        if (this[key] instanceof Date && dateFormat.test(value)) {
           if (!options.allowDate) {
             return undefined;
           }
