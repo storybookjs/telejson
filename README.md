@@ -146,3 +146,25 @@ then run the tests:
 ```sh
 yarn test
 ```
+
+## Releasing
+
+1. Merge the intended version in `package.json` into `master`.
+2. Push a matching, new `v<version>` tag on that commit. The Release workflow
+   builds, tests, packs, publishes the tarball to npm, and creates a GitHub
+   release. Stable versions use `latest`; prereleases use `next`.
+3. Check the Release workflow and the npm version before announcing the release.
+
+Running Release manually only builds, tests, and packs. Branch pushes and pull
+requests do not publish canaries. To preflight a release, run the workflow
+manually and check the package artifact before pushing the tag.
+
+One-time setup: in the [TeleJSON npm package][npm-telejson] settings, add a
+[trusted publisher][npm-trusted-publishers] for GitHub Actions: organization
+`storybookjs`, repository `telejson`, workflow `release.yml`, with no
+environment name and direct `npm publish` enabled. No npm token is needed.
+If only the GitHub release job fails after npm publishes, rerun failed jobs
+rather than attempting to publish the same version again.
+
+[npm-telejson]: https://www.npmjs.com/package/telejson
+[npm-trusted-publishers]: https://docs.npmjs.com/trusted-publishers/
