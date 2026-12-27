@@ -169,6 +169,34 @@ const tests = ({ stringify, parse }) => {
     expect(parsed.cyclic.cyclic.cyclic.cyclic).toBe(parsed);
   });
 
+  it('round-trips a cycle through an empty property name', () => {
+    const root = {};
+    root[''] = { parent: root };
+
+    const parsed = parse(stringify(root));
+    expect(parsed[''].parent).toBe(parsed);
+  });
+
+  it('handles an empty property on a converted class instance', () => {
+    class Item {}
+    const item = new Item();
+    item[''] = { parent: item };
+
+    const parsed = parse(stringify({ item }));
+    expect(parsed.item[''].parent).toBe(parsed.item);
+  });
+
+  it('preserves references to an empty key when reusing a replacer', () => {
+    const replace = dist.replacer({ maxDepth: 10 });
+    const shared = { value: 1 };
+    const data = { nested: { '': shared }, ref: shared };
+
+    for (let i = 0; i < 2; i++) {
+      const parsed = parse(JSON.stringify(data, replace));
+      expect(parsed.ref).toBe(parsed.nested['']);
+    }
+  });
+
   it('check regExp value', () => {
     const data = { RegExpFruit: /test/g };
 

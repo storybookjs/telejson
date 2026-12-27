@@ -63,8 +63,9 @@ export const replacer = function replacer(options: Options): any {
 
   return function replace(this: any, key: string, value: any) {
     try {
-      //  very first iteration
-      if (key === '') {
+      // JSON.stringify starts with an empty key on a fresh wrapper. An empty
+      // key on a tracked object or its converted copy is a normal property.
+      if (key === '' && !objects?.has(this) && !stack?.includes(this)) {
         keys = [];
         objects = new Map([[value, '[]']]);
         map = new Map();
