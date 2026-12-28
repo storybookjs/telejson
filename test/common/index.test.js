@@ -458,6 +458,75 @@ const tests = ({ stringify, parse }) => {
     expect(stringified).toEqual('{"isoString":"2019-01-01T00:00:00.000Z"}');
   });
 
+  it('preserves shared references after an Error', () => {
+    const shared = { x: 1 };
+    const err = new Error('boom');
+    err.stack = 'mocked stack';
+
+    const parsed = parse(stringify({ args: { err, a: { shared }, b: { shared } } }));
+
+    expect(parsed.args.b.shared).toEqual({ x: 1 });
+    expect(parsed.args.b.shared).toBe(parsed.args.a.shared);
+  });
+
+  it('handles cyclic Error references and repeated Error instances', () => {
+    const err = new Error('cyclic');
+    err.stack = 'mocked stack';
+    err.self = err;
+
+    const parsed = parse(stringify({ args: { first: err, second: err } }));
+
+    expect(parsed.args.first).toBeInstanceOf(Error);
+    expect(parsed.args.first.self).toBe(parsed.args.first);
+    expect(parsed.args.second).toBe(parsed.args.first);
+  });
+
+  it('preserves shared references inside an Error', () => {
+    const shared = { x: 1 };
+    const errFirst = Object.assign(new Error('first'), { stack: 'mocked stack', shared });
+    const parsedErrFirst = parse(stringify({ a: { err: errFirst }, b: { shared } }));
+
+    expect(parsedErrFirst.b.shared).toEqual({ x: 1 });
+    expect(parsedErrFirst.b.shared).toBe(parsedErrFirst.a.err.shared);
+
+    const errLast = Object.assign(new Error('last'), { stack: 'mocked stack', shared });
+    const parsedErrLast = parse(stringify({ b: { shared }, err: errLast }));
+
+    expect(parsedErrLast.err.shared).toEqual({ x: 1 });
+    expect(parsedErrLast.err.shared).toBe(parsedErrLast.b.shared);
+  });
+
+  it('enforces maxDepth after and inside a nested Error', () => {
+    const err = Object.assign(new Error('boom'), { stack: 'S', p: { q: { r: 1 } } });
+    const parsed = parse(stringify({ w: { err, a: { b: { c: { d: 1 } } } } }, { maxDepth: 3 }));
+
+    expect(parsed.w.a.b.c).toBe('[Object]');
+    expect(parsed.w.err.p.q).toBe('[Object]');
+  });
+
+  it('handles a root Error referencing itself', () => {
+    const err = new Error('boom');
+    err.stack = 'mocked stack';
+    err.ctx = { error: err };
+
+    const parsed = parse(stringify(err));
+
+    expect(parsed.ctx.error).toBeInstanceOf(Error);
+    expect(parsed.ctx.error.message).toBe('boom');
+  });
+
+  it('parses a literal v9.0.0 payload with Error and _duplicate_', () => {
+    const legacyPayload =
+      '{"args":{"err":{"__isConvertedError__":true,"errorProperties":{"name":"Error","message":"boom","stack":"S","_constructor-name_":"Error"}},"a":{"s":{"x":1}},"b":{"s":"_duplicate_[\\"args\\",\\"a\\",\\"s\\"]"}}}';
+
+    const parsed = parse(legacyPayload);
+
+    expect(parsed.args.err).toBeInstanceOf(Error);
+    expect(parsed.args.err.message).toBe('boom');
+    expect(parsed.args.b.s).toEqual({ x: 1 });
+    expect(parsed.args.b.s).toBe(parsed.args.a.s);
+  });
+
 };
 
 describe('Dist', () => {

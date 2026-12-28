@@ -150,6 +150,11 @@ export const replacer = function replacer(options: Options): any {
         return `_symbol_${value.toString().slice(7, -1)}`;
       }
 
+      // the properties of a converted error are already on the stack
+      if (value === map.get(this)) {
+        return value;
+      }
+
       if (stack.length >= options.maxDepth) {
         if (Array.isArray(value)) {
           return `[Array(${value.length})]`;
@@ -162,18 +167,29 @@ export const replacer = function replacer(options: Options): any {
       }
 
       if (value instanceof Error && options.allowError) {
-        return {
-          __isConvertedError__: true,
-          errorProperties: {
-            // @ts-expect-error cause is not defined in the current tsconfig target(es2020)
-            ...(value.cause ? { cause: value.cause } : {}),
-            ...value,
-            name: value.name,
-            message: value.message,
-            stack: value.stack,
-            '_constructor-name_': value.constructor.name,
-          },
+        const found = objects.get(value);
+        if (found && found !== '[]') {
+          return `_duplicate_${found}`;
+        }
+
+        const errorProperties = {
+          // @ts-expect-error cause is not defined in the current tsconfig target(es2020)
+          ...(value.cause ? { cause: value.cause } : {}),
+          ...value,
+          name: value.name,
+          message: value.message,
+          stack: value.stack,
+          '_constructor-name_': value.constructor.name,
         };
+        const converted = { __isConvertedError__: true, errorProperties };
+
+        // `errorProperties` is left out of the path, because `parse` puts them on the error itself
+        keys.push(key);
+        stack.unshift(errorProperties);
+        objects.set(value, JSON.stringify(keys));
+        map.set(converted, errorProperties);
+
+        return converted;
       }
 
       // when it's a class, convert to plain object
@@ -244,6 +260,7 @@ interface ValueContainer {
 
 export const reviver = function reviver(options: Options): any {
   const refs: { target: string; container: { [keys: string]: any }; replacement: string }[] = [];
+  const errors: Map<any, Error> = new Map();
   let root: any;
 
   return function revive(this: any, key: string, value: ValueContainer | string) {
@@ -253,7 +270,8 @@ export const reviver = function reviver(options: Options): any {
 
       // restore cyclic refs
       // biome-ignore lint/complexity/noForEach: <explanation>
-      refs.forEach(({ target, container, replacement }) => {
+      refs.forEach(({ target, container: parsed, replacement }) => {
+        const container: any = errors.get(parsed) || parsed;
         const replacementArr = isJSON(replacement)
           ? JSON.parse(replacement)
           : replacement.split('.');
@@ -274,6 +292,7 @@ export const reviver = function reviver(options: Options): any {
       const { message, ...properties } = value.errorProperties;
       const error = new Error(message);
       Object.assign(error, properties);
+      errors.set(value.errorProperties, error);
 
       return error;
     }
