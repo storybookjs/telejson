@@ -245,6 +245,7 @@ interface ValueContainer {
 
 export const reviver = function reviver(options: Options): any {
   const refs: { target: string; container: { [keys: string]: any }; replacement: string }[] = [];
+  const errors: Map<any, Error> = new Map();
   let root: any;
 
   return function revive(this: any, key: string, value: ValueContainer | string) {
@@ -254,7 +255,8 @@ export const reviver = function reviver(options: Options): any {
 
       // restore cyclic refs
       // biome-ignore lint/complexity/noForEach: <explanation>
-      refs.forEach(({ target, container, replacement }) => {
+      refs.forEach(({ target, container: parsed, replacement }) => {
+        const container: any = errors.get(parsed) || parsed;
         const replacementArr = isJSON(replacement)
           ? JSON.parse(replacement)
           : replacement.split('.');
@@ -275,6 +277,7 @@ export const reviver = function reviver(options: Options): any {
       const { message, ...properties } = value.errorProperties;
       const error = new Error(message);
       Object.assign(error, properties);
+      errors.set(value.errorProperties, error);
 
       return error;
     }

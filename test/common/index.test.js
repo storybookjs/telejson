@@ -186,6 +186,16 @@ const tests = ({ stringify, parse }) => {
     expect(parsed.item[''].parent).toBe(parsed.item);
   });
 
+  it('keeps a shared property on an Error under an empty key', () => {
+    const detail = { code: 1 };
+    const error = Object.assign(new Error('x'), { detail });
+    const parsed = parse(stringify({ detail, '': error }));
+
+    expect(parsed['']).toBeInstanceOf(Error);
+    expect(parsed.detail).toEqual(detail);
+    expect(parsed[''].detail).toBe(parsed.detail);
+  });
+
   it('preserves references to an empty key when reusing a replacer', () => {
     const replace = dist.replacer({ maxDepth: 10 });
     const shared = { value: 1 };
