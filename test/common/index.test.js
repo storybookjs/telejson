@@ -196,6 +196,11 @@ const tests = ({ stringify, parse }) => {
     expect(parsed[''].detail).toBe(parsed.detail);
   });
 
+  it('keeps an empty-key object when replacer is called without options', () => {
+    const data = { '': { x: 1 } };
+    expect(JSON.stringify(data, dist.replacer())).toBe('{"":{"x":1}}');
+  });
+
   it('preserves references to an empty key when reusing a replacer', () => {
     const replace = dist.replacer({ maxDepth: 10 });
     const shared = { value: 1 };

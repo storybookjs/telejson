@@ -55,7 +55,7 @@ function convertUnconventionalData(data: unknown) {
   return wasMutated ? result : data;
 }
 
-export const replacer = function replacer(options: Options): any {
+export const replacer = function replacer(options: Options = defaultOptions): any {
   let objects: Map<any, string>;
   let map: Map<any, any>;
   let stack: any[];
