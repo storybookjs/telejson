@@ -60,6 +60,7 @@ export const replacer = function replacer(options: Options): any {
   let map: Map<any, any>;
   let stack: any[];
   let keys: string[];
+  const errorReferences = new WeakMap<object, Record<string, string>>();
 
   return function replace(this: any, key: string, value: any) {
     try {
@@ -150,9 +151,13 @@ export const replacer = function replacer(options: Options): any {
         return `_symbol_${value.toString().slice(7, -1)}`;
       }
 
-      // the properties of a converted error are already on the stack
-      if (value === map.get(this)) {
+      // The Error wrapper and its two property bags occupy a single level in the decoded data.
+      if (origin !== this && value === origin) {
         return value;
+      }
+
+      if (origin !== this && value === errorReferences.get(origin)) {
+        return Object.keys(value).length ? value : undefined;
       }
 
       if (stack.length >= options.maxDepth) {
@@ -166,12 +171,22 @@ export const replacer = function replacer(options: Options): any {
         return `_duplicate_${JSON.stringify(keys)}`;
       }
 
-      if (value instanceof Error && options.allowError) {
-        const found = objects.get(value);
-        if (found && found !== '[]') {
-          return `_duplicate_${found}`;
+      const isError = value instanceof Error && options.allowError;
+      const found = objects.get(value);
+      if (found && !(isError && found === '[]')) {
+        const duplicate = `_duplicate_${found}`;
+        const references = errorReferences.get(this);
+        if (!references || found === '[]' || stack.includes(map.get(value) ?? value)) {
+          return duplicate;
         }
 
+        // Older readers copy Error properties before resolving references. Inline the value
+        // for them and put the link on the wrapper so newer readers can restore identity.
+        references[key] = duplicate;
+      }
+
+      let converted: unknown;
+      if (isError) {
         const errorProperties = {
           // @ts-expect-error cause is not defined in the current tsconfig target(es2020)
           ...(value.cause ? { cause: value.cause } : {}),
@@ -181,71 +196,51 @@ export const replacer = function replacer(options: Options): any {
           stack: value.stack,
           '_constructor-name_': value.constructor.name,
         };
-        const converted = { __isConvertedError__: true, errorProperties };
+        const references: Record<string, string> = Object.create(null);
+        errorReferences.set(errorProperties, references);
+        converted = {
+          __isConvertedError__: true,
+          errorProperties,
+          // Keep this last. Visiting errorProperties fills in the links.
+          errorReferences: references,
+        };
 
-        // `errorProperties` is left out of the path, because `parse` puts them on the error itself
-        keys.push(key);
-        stack.unshift(errorProperties);
-        objects.set(value, JSON.stringify(keys));
         map.set(converted, errorProperties);
-
-        return converted;
-      }
-
-      // when it's a class, convert to plain object
-      if (
+        map.set(references, errorProperties);
+      } else if (
         value?.constructor?.name &&
         value.constructor.name !== 'Object' &&
         !Array.isArray(value)
       ) {
-        const found = objects.get(value);
-        if (!found) {
-          const plainObject = {
-            __isClassInstance__: true,
-            __className__: value.constructor.name,
-            ...Object.getOwnPropertyNames(value).reduce(
-              (acc, prop) => {
-                try {
-                  acc[prop] = value[prop];
-                } catch (_err) {
-                  // Skip properties that throw on access
-                }
-                return acc;
-              },
-              {} as Record<string, any>
-            ),
-          };
-
-          keys.push(key);
-          stack.unshift(plainObject);
-          objects.set(value, JSON.stringify(keys));
-
-          if (value !== plainObject) {
-            map.set(value, plainObject);
-          }
-
-          return plainObject;
-        }
-        return `_duplicate_${found}`;
+        converted = {
+          __isClassInstance__: true,
+          __className__: value.constructor.name,
+          ...Object.getOwnPropertyNames(value).reduce(
+            (acc, prop) => {
+              try {
+                acc[prop] = value[prop];
+              } catch (_err) {
+                // Skip properties that throw on access
+              }
+              return acc;
+            },
+            {} as Record<string, any>
+          ),
+        };
+      } else {
+        converted = Array.isArray(value) ? value : convertUnconventionalData(value);
       }
 
-      const found = objects.get(value);
-      if (!found) {
-        const converted = Array.isArray(value) ? value : convertUnconventionalData(value);
-
-        keys.push(key);
-        stack.unshift(converted);
+      const holder = map.get(converted) ?? converted;
+      keys.push(key);
+      stack.unshift(holder);
+      if (!found || found === '[]') {
         objects.set(value, JSON.stringify(keys));
-
-        if (value !== converted) {
-          map.set(value, converted);
-        }
-
-        return converted;
       }
-
-      //  actually, here's the only place where the keys keeping is useful
-      return `_duplicate_${found}`;
+      if (value !== holder) {
+        map.set(value, holder);
+      }
+      return converted;
     } catch (_e) {
       return undefined;
     }
