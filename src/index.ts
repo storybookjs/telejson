@@ -243,43 +243,56 @@ interface ValueContainer {
   [keys: string]: any;
 }
 
-export const reviver = function reviver(options: Options): any {
-  const refs: { target: string; container: { [keys: string]: any }; replacement: string }[] = [];
-  const errors: Map<any, Error> = new Map();
-  let root: any;
+interface Reference {
+  target: string;
+  container: ValueContainer;
+  path: string[];
+}
 
-  return function revive(this: any, key: string, value: ValueContainer | string) {
-    // last iteration = root
-    if (key === '') {
-      root = value;
+export const reviver = function reviver(options: Options = defaultOptions): any {
+  // JSON.parse walks up from the leaves. Keep unresolved links on their parent so that
+  // reusing this callback cannot retain or rewrite an earlier parse.
+  const pending = new WeakMap<object, Reference[]>();
 
-      // restore cyclic refs
-      // biome-ignore lint/complexity/noForEach: <explanation>
-      refs.forEach(({ target, container: parsed, replacement }) => {
-        const container: any = errors.get(parsed) || parsed;
-        const replacementArr = isJSON(replacement)
-          ? JSON.parse(replacement)
-          : replacement.split('.');
-        if (replacementArr.length === 0) {
-          container[target] = root;
-        } else {
-          container[target] = get(root, replacementArr);
+  return function revive(this: ValueContainer, key: string, value: ValueContainer | string) {
+    if (typeof value === 'object' && value !== null) {
+      const refs = pending.get(value);
+      let result = value;
+      if (value.__isConvertedError__) {
+        const { message, ...properties } = value.errorProperties;
+        result = Object.assign(new Error(message), properties);
+        for (const ref of refs ?? []) {
+          if (ref.container === value.errorProperties || ref.container === value.errorReferences) {
+            ref.container = result;
+          }
         }
-      });
+      }
+
+      if (!refs) {
+        return result;
+      }
+      pending.delete(value);
+
+      // An empty property name can precede the real root. Keep forwarding its links.
+      if (key === '') {
+        for (const ref of refs) {
+          ref.container[ref.target] = ref.path.length ? get(result, ref.path) : result;
+        }
+      }
+
+      const siblings = pending.get(this);
+      if (siblings) {
+        for (const ref of refs) {
+          siblings.push(ref);
+        }
+      } else {
+        pending.set(this, refs);
+      }
+      return result;
     }
 
     if (key === '_constructor-name_') {
       return value;
-    }
-
-    if (isObject<ValueContainer>(value) && value.__isConvertedError__) {
-      // reconstruct the error with its original properties
-      const { message, ...properties } = value.errorProperties;
-      const error = new Error(message);
-      Object.assign(error, properties);
-      errors.set(value.errorProperties, error);
-
-      return error;
     }
 
     if (typeof value === 'string' && value.startsWith('_regexp_') && options.allowRegExp) {
@@ -293,7 +306,11 @@ export const reviver = function reviver(options: Options): any {
     }
 
     if (typeof value === 'string' && value.startsWith('_duplicate_')) {
-      refs.push({ target: key, container: this, replacement: value.replace(/^_duplicate_/, '') });
+      const replacement = value.slice('_duplicate_'.length);
+      const path = isJSON(replacement) ? JSON.parse(replacement) : replacement.split('.');
+      const refs = pending.get(this) ?? [];
+      refs.push({ target: key, container: this, path });
+      pending.set(this, refs);
       return null;
     }
 
