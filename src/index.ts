@@ -63,9 +63,10 @@ export const replacer = function replacer(options: Options = defaultOptions): an
 
   return function replace(this: any, key: string, value: any) {
     try {
-      // JSON.stringify starts with an empty key on a fresh wrapper. An empty
-      // key on a tracked object or its converted copy is a normal property.
-      if (key === '' && !objects?.has(this) && !stack?.includes(this)) {
+      // JSON.stringify passes the holder as `this`. Only the initial empty key
+      // belongs to a fresh wrapper outside the current traversal.
+      const origin = map?.get(this) ?? this;
+      if (key === '' && !objects?.has(this) && !stack?.includes(origin)) {
         keys = [];
         objects = new Map([[value, '[]']]);
         map = new Map();
@@ -74,9 +75,6 @@ export const replacer = function replacer(options: Options = defaultOptions): an
         return value;
       }
 
-      // From the JSON.stringify's doc:
-      // "The object in which the key was found is provided as the replacer's this parameter." thus one can control the depth
-      const origin = map.get(this) || this;
       while (stack.length && origin !== stack[0]) {
         stack.shift();
         keys.pop();

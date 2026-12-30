@@ -201,6 +201,21 @@ const tests = ({ stringify, parse }) => {
     expect(JSON.stringify(data, dist.replacer())).toBe('{"":{"x":1}}');
   });
 
+  it('keeps tracking siblings after an Error with an empty property name', () => {
+    const detail = { code: 1 };
+    const error = Object.assign(new Error('x'), { '': detail });
+    const parsed = parse(stringify({ detail, error, alias: detail }));
+
+    expect(parsed.error['']).toBe(parsed.detail);
+    expect(parsed.alias).toBe(parsed.detail);
+  });
+
+  it('round-trips dates and regular expressions with the default replacer and reviver', () => {
+    const data = { '': new Date(0), pattern: /hello/gi };
+    const encoded = JSON.stringify(data, dist.replacer());
+    expect(JSON.parse(encoded, dist.reviver())).toEqual(data);
+  });
+
   it('preserves references to an empty key when reusing a replacer', () => {
     const replace = dist.replacer({ maxDepth: 10 });
     const shared = { value: 1 };
