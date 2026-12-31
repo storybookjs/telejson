@@ -26,15 +26,54 @@ describe.each([
     error.alias = error.detail;
     const encoded = stringify(error, { maxDepth: 2 });
 
-    const current = parse(encoded);
-    expect(current).toBeInstanceOf(Error);
-    expect(current.detail).toEqual({ code: 1 });
-    expect(current.alias).toBe(current.detail);
+    for (const result of [parse(encoded), legacy.parse(encoded)]) {
+      expect(result.detail).toEqual({ code: 1 });
+      expect(result.alias).toBe(result.detail);
+    }
+  });
 
-    const old = legacy.parse(encoded);
-    expect(old).toBeInstanceOf(Error);
-    expect(old.detail).toEqual({ code: 1 });
-    expect(old.alias).toEqual({ code: 1 });
+  it('only adds inert text to a root Error, after the existing properties', () => {
+    const shared = { x: 1 };
+    const cause = { shared, marker: '_bigint_user' };
+    cause.self = cause;
+    const error = Object.assign(new Error('_regexp_ab|c', { cause }), { shared, list: [shared] });
+    error['_constructor-name_'] = 'HttpError';
+    error.stack = 'mocked stack';
+
+    const encoded = stringify(error);
+    expect(encoded.slice(0, encoded.indexOf(',"__rootError__"'))).toBe(
+      '{"shared":{"x":1},"list":["_duplicate_[\\"shared\\"]"],"_constructor-name_":"HttpError"'
+    );
+
+    const { __rootError__: details, ...old } = legacy.parse(encoded);
+    expect(old).toEqual({ shared, list: [shared], '_constructor-name_': 'HttpError' });
+    expect(old.list[0]).toBe(old.shared);
+    expect(Object.keys(details)).toEqual(['name', 'message', 'stack', 'cause']);
+    expect(details.message).toBe('["_regexp_ab|c"]');
+    expect(() => JSON.stringify(details)).not.toThrow();
+  });
+
+  it('keeps everything an older reader restored from a root Error', () => {
+    const shared = { x: 1 };
+    const error = new Error('boom', { cause: new Error('cause') });
+    error.stack = 'mocked stack';
+    error.config = { url: '/' };
+    error.response = { config: error.config };
+    error.ctx = { a: shared, b: shared, error };
+    error.ctx.self = error.ctx;
+    error.self = error;
+    error[''] = { error, shared };
+
+    const old = legacy.parse(stringify(error));
+    expect(old.response.config).toBe(old.config);
+    expect(old.config).toEqual({ url: '/' });
+    expect(old.ctx.a).toEqual({ x: 1 });
+    expect(old.ctx.b).toBe(old.ctx.a);
+    expect(old.ctx.self).toBe(old.ctx);
+    expect(old.self).toBe(old);
+    expect(old.ctx.error).toBeInstanceOf(Error);
+    expect(old.ctx.error.message).toBe('boom');
+    expect(old[''].shared).toBe(old.ctx.a);
   });
 
   it('keeps a shallow value first seen inside an inline Error property', () => {
