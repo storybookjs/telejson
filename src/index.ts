@@ -22,6 +22,38 @@ export interface Options {
 export const isJSON = (input: string) => input.match(/^[\[\{\"\}].*[\]\}\"]$/);
 
 function convertUnconventionalData(data: unknown) {
+  if (data) {
+    try {
+      (data as any).toJSON;
+    } catch (_err) {
+      return undefined;
+    }
+  }
+
+  if (Array.isArray(data)) {
+    let result: unknown[] | undefined;
+    for (let i = 0; i < data.length; i += 1) {
+      try {
+        const item = data[i];
+        if (item) {
+          item.toJSON;
+        }
+        if (result) {
+          result.push(item);
+        }
+      } catch (_err) {
+        if (!result) {
+          result = [];
+          for (let j = 0; j < i; j += 1) {
+            result.push(data[j]);
+          }
+        }
+        result.push(undefined);
+      }
+    }
+    return result ?? data;
+  }
+
   if (!isObject(data)) {
     return data;
   }
@@ -200,7 +232,7 @@ export const replacer = function replacer(options: Options = defaultOptions): an
 
       let converted: unknown;
       if (isError) {
-        const errorProperties = {
+        const errorProperties = convertUnconventionalData({
           // @ts-expect-error cause is not defined in the current tsconfig target(es2020)
           ...(value.cause ? { cause: value.cause } : {}),
           ...value,
@@ -208,7 +240,7 @@ export const replacer = function replacer(options: Options = defaultOptions): an
           message: value.message,
           stack: value.stack,
           '_constructor-name_': value.constructor.name,
-        };
+        });
         const references: Record<string, string> = Object.create(null);
         errorReferences.set(errorProperties, references);
         converted = {
@@ -231,7 +263,11 @@ export const replacer = function replacer(options: Options = defaultOptions): an
           ...Object.getOwnPropertyNames(value).reduce(
             (acc, prop) => {
               try {
-                acc[prop] = value[prop];
+                const propValue = value[prop];
+                if (propValue) {
+                  propValue.toJSON;
+                }
+                acc[prop] = propValue;
               } catch (_err) {
                 // Skip properties that throw on access
               }
@@ -241,7 +277,7 @@ export const replacer = function replacer(options: Options = defaultOptions): an
           ),
         };
       } else {
-        converted = Array.isArray(value) ? value : convertUnconventionalData(value);
+        converted = convertUnconventionalData(value);
       }
 
       const holder = map.get(converted) ?? converted;
