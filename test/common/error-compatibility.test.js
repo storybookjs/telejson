@@ -26,10 +26,15 @@ describe.each([
     error.alias = error.detail;
     const encoded = stringify(error, { maxDepth: 2 });
 
-    for (const result of [parse(encoded), legacy.parse(encoded)]) {
-      expect(result.detail).toEqual({ code: 1 });
-      expect(result.alias).toBe(result.detail);
-    }
+    const current = parse(encoded);
+    expect(current).toBeInstanceOf(Error);
+    expect(current.detail).toEqual({ code: 1 });
+    expect(current.alias).toBe(current.detail);
+
+    const old = legacy.parse(encoded);
+    expect(old).toBeInstanceOf(Error);
+    expect(old.detail).toEqual({ code: 1 });
+    expect(old.alias).toEqual({ code: 1 });
   });
 
   it('keeps a shallow value first seen inside an inline Error property', () => {

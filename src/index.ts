@@ -64,18 +64,53 @@ export const replacer = function replacer(options: Options = defaultOptions): an
   let convertedHolders: Map<object, object>;
   const errorReferences = new WeakMap<object, Record<string, string>>();
 
+  const convertError = (value: Error) => {
+    const errorProperties = {
+      // @ts-expect-error cause is not defined in the current tsconfig target(es2020)
+      ...(value.cause ? { cause: value.cause } : {}),
+      ...value,
+      name: value.name,
+      message: value.message,
+      stack: value.stack,
+      '_constructor-name_': value.constructor.name,
+    };
+    const references: Record<string, string> = Object.create(null);
+    errorReferences.set(errorProperties, references);
+    const converted = {
+      __isConvertedError__: true,
+      errorProperties,
+      // Keep this last. Visiting errorProperties fills in the links.
+      errorReferences: references,
+    };
+
+    map.set(converted, errorProperties);
+    map.set(references, errorProperties);
+    return converted;
+  };
+
   return function replace(this: any, key: string, value: any) {
     try {
       // JSON.stringify passes the holder as `this`. Only the initial empty key
       // belongs to a fresh wrapper outside the current traversal.
       const origin = map?.get(this) ?? this;
-      if (key === '' && !objects?.has(this) && !stack?.includes(origin)) {
+      if (
+        key === '' &&
+        !objects?.has(this) &&
+        !stack?.includes(origin) &&
+        !errorReferences.has(origin)
+      ) {
         keys = [];
         objects = new Map([[value, '[]']]);
         map = new Map();
         stack = [];
         inlineCopies = [];
         convertedHolders = new Map();
+
+        if (value instanceof Error && options.allowError) {
+          const converted = convertError(value);
+          convertedHolders.set(value, converted.errorProperties);
+          return converted;
+        }
 
         return value;
       }
@@ -183,7 +218,7 @@ export const replacer = function replacer(options: Options = defaultOptions): an
 
       const isError = value instanceof Error && options.allowError;
       const found = objects.get(value);
-      if (found && !(isError && found === '[]')) {
+      if (found) {
         const duplicate = `_duplicate_${found}`;
         const references = errorReferences.get(this);
         if (!references || found === '[]') {
@@ -200,26 +235,7 @@ export const replacer = function replacer(options: Options = defaultOptions): an
 
       let converted: unknown;
       if (isError) {
-        const errorProperties = {
-          // @ts-expect-error cause is not defined in the current tsconfig target(es2020)
-          ...(value.cause ? { cause: value.cause } : {}),
-          ...value,
-          name: value.name,
-          message: value.message,
-          stack: value.stack,
-          '_constructor-name_': value.constructor.name,
-        };
-        const references: Record<string, string> = Object.create(null);
-        errorReferences.set(errorProperties, references);
-        converted = {
-          __isConvertedError__: true,
-          errorProperties,
-          // Keep this last. Visiting errorProperties fills in the links.
-          errorReferences: references,
-        };
-
-        map.set(converted, errorProperties);
-        map.set(references, errorProperties);
+        converted = convertError(value);
       } else if (
         value?.constructor?.name &&
         value.constructor.name !== 'Object' &&

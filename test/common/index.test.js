@@ -569,8 +569,56 @@ const tests = ({ stringify, parse }) => {
 
     const parsed = parse(stringify(err));
 
-    expect(parsed.ctx.error).toBeInstanceOf(Error);
-    expect(parsed.ctx.error.message).toBe('boom');
+    expect(parsed).toBeInstanceOf(Error);
+    expect(parsed.message).toBe('boom');
+    expect(parsed.ctx.error).toBe(parsed);
+  });
+
+  it('serializes and parses a top-level Error', () => {
+    const err = new Error('Oops');
+    err.stack = 'mocked stack';
+
+    const parsed = parse(stringify(err));
+
+    expect(parsed).toBeInstanceOf(Error);
+    expect(parsed.name).toBe('Error');
+    expect(parsed.message).toBe('Oops');
+    expect(parsed.stack).toBe('mocked stack');
+
+    const custom = new SomeError();
+    const parsedCustom = parse(stringify(custom));
+
+    expect(parsedCustom).toBeInstanceOf(Error);
+    expect(parsedCustom.name).toBe('SomeError');
+    expect(parsedCustom.message).toBe('Custom error message');
+    expect(parsedCustom.stack).toBe(custom.stack);
+    expect(parsedCustom.cause).toEqual(custom.cause);
+    expect(parsedCustom.aCustomProperty).toBe(true);
+
+    expect(stringify(err, { allowError: false })).toBe('{}');
+  });
+
+  it('preserves references on a root Error with an empty property key', () => {
+    const err = new Error('boom');
+    err.stack = 'mocked stack';
+    const detail = { code: 1 };
+    const shared = { x: 2 };
+    err[''] = { a: 1 };
+    err.detail = detail;
+    err.alias = detail;
+    err.self = err;
+    err.ctx = { a: shared, b: shared };
+
+    const parsed = parse(stringify(err));
+
+    expect(parsed).toBeInstanceOf(Error);
+    expect(parsed['']).toEqual({ a: 1 });
+    expect(parsed.detail).toEqual({ code: 1 });
+    expect(parsed.alias).toBe(parsed.detail);
+    expect(parsed.self).toBe(parsed);
+    expect(parsed.ctx.a).toEqual({ x: 2 });
+    expect(parsed.ctx.b).toBe(parsed.ctx.a);
+    expect(parsed.errorReferences).toBeUndefined();
   });
 
   it('parses a literal v9.0.0 payload with Error and _duplicate_', () => {
