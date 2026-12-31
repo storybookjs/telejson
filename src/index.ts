@@ -60,6 +60,9 @@ export const replacer = function replacer(options: Options): any {
   let map: Map<any, any>;
   let stack: any[];
   let keys: string[];
+  let inlineCopies: { depth: number; added: unknown[] }[];
+  let convertedHolders: Map<object, object>;
+  const errorReferences = new WeakMap<object, Record<string, string>>();
 
   return function replace(this: any, key: string, value: any) {
     try {
@@ -69,6 +72,8 @@ export const replacer = function replacer(options: Options): any {
         objects = new Map([[value, '[]']]);
         map = new Map();
         stack = [];
+        inlineCopies = [];
+        convertedHolders = new Map();
 
         return value;
       }
@@ -77,6 +82,13 @@ export const replacer = function replacer(options: Options): any {
       // "The object in which the key was found is provided as the replacer's this parameter." thus one can control the depth
       const origin = map.get(this) || this;
       while (stack.length && origin !== stack[0]) {
+        const copy = inlineCopies[inlineCopies.length - 1];
+        if (copy?.depth === stack.length) {
+          for (const added of copy.added) {
+            objects.delete(added);
+          }
+          inlineCopies.pop();
+        }
         stack.shift();
         keys.pop();
       }
@@ -150,6 +162,15 @@ export const replacer = function replacer(options: Options): any {
         return `_symbol_${value.toString().slice(7, -1)}`;
       }
 
+      // The Error wrapper and its two property bags occupy a single level in the decoded data.
+      if (origin !== this && value === origin) {
+        return value;
+      }
+
+      if (origin !== this && value === errorReferences.get(origin)) {
+        return Object.keys(value).length ? value : undefined;
+      }
+
       if (stack.length >= options.maxDepth) {
         if (Array.isArray(value)) {
           return `[Array(${value.length})]`;
@@ -161,75 +182,85 @@ export const replacer = function replacer(options: Options): any {
         return `_duplicate_${JSON.stringify(keys)}`;
       }
 
-      if (value instanceof Error && options.allowError) {
-        return {
-          __isConvertedError__: true,
-          errorProperties: {
-            // @ts-expect-error cause is not defined in the current tsconfig target(es2020)
-            ...(value.cause ? { cause: value.cause } : {}),
-            ...value,
-            name: value.name,
-            message: value.message,
-            stack: value.stack,
-            '_constructor-name_': value.constructor.name,
-          },
-        };
+      const isError = value instanceof Error && options.allowError;
+      const found = objects.get(value);
+      if (found && !(isError && found === '[]')) {
+        const duplicate = `_duplicate_${found}`;
+        const references = errorReferences.get(this);
+        if (!references || found === '[]') {
+          return duplicate;
+        }
+
+        // Older readers copy Error properties before resolving references. Inline the value
+        // where possible and keep the absolute link on the wrapper, including for cycles.
+        references[key] = duplicate;
+        if (stack.includes(convertedHolders.get(value) ?? value)) {
+          return null;
+        }
       }
 
-      // when it's a class, convert to plain object
-      if (
+      let converted: unknown;
+      if (isError) {
+        const errorProperties = {
+          // @ts-expect-error cause is not defined in the current tsconfig target(es2020)
+          ...(value.cause ? { cause: value.cause } : {}),
+          ...value,
+          name: value.name,
+          message: value.message,
+          stack: value.stack,
+          '_constructor-name_': value.constructor.name,
+        };
+        const references: Record<string, string> = Object.create(null);
+        errorReferences.set(errorProperties, references);
+        converted = {
+          __isConvertedError__: true,
+          errorProperties,
+          // Keep this last. Visiting errorProperties fills in the links.
+          errorReferences: references,
+        };
+
+        map.set(converted, errorProperties);
+        map.set(references, errorProperties);
+      } else if (
         value?.constructor?.name &&
         value.constructor.name !== 'Object' &&
         !Array.isArray(value)
       ) {
-        const found = objects.get(value);
-        if (!found) {
-          const plainObject = {
-            __isClassInstance__: true,
-            __className__: value.constructor.name,
-            ...Object.getOwnPropertyNames(value).reduce(
-              (acc, prop) => {
-                try {
-                  acc[prop] = value[prop];
-                } catch (_err) {
-                  // Skip properties that throw on access
-                }
-                return acc;
-              },
-              {} as Record<string, any>
-            ),
-          };
-
-          keys.push(key);
-          stack.unshift(plainObject);
-          objects.set(value, JSON.stringify(keys));
-
-          if (value !== plainObject) {
-            map.set(value, plainObject);
-          }
-
-          return plainObject;
-        }
-        return `_duplicate_${found}`;
+        converted = {
+          __isClassInstance__: true,
+          __className__: value.constructor.name,
+          ...Object.getOwnPropertyNames(value).reduce(
+            (acc, prop) => {
+              try {
+                acc[prop] = value[prop];
+              } catch (_err) {
+                // Skip properties that throw on access
+              }
+              return acc;
+            },
+            {} as Record<string, any>
+          ),
+        };
+      } else {
+        converted = Array.isArray(value) ? value : convertUnconventionalData(value);
       }
 
-      const found = objects.get(value);
-      if (!found) {
-        const converted = Array.isArray(value) ? value : convertUnconventionalData(value);
-
-        keys.push(key);
-        stack.unshift(converted);
+      const holder = map.get(converted) ?? converted;
+      keys.push(key);
+      stack.unshift(holder);
+      if (found && found !== '[]') {
+        // New readers replace this copy with the original, which may have been truncated
+        // by maxDepth. Paths first seen inside the copy are only valid until we leave it.
+        inlineCopies.push({ depth: stack.length, added: [] });
+      } else {
         objects.set(value, JSON.stringify(keys));
-
-        if (value !== converted) {
-          map.set(value, converted);
-        }
-
-        return converted;
+        inlineCopies[inlineCopies.length - 1]?.added.push(value);
       }
-
-      //  actually, here's the only place where the keys keeping is useful
-      return `_duplicate_${found}`;
+      if (value !== holder) {
+        // A nested copy of a root Error must not redirect later visits to the root itself.
+        convertedHolders.set(value, holder);
+      }
+      return converted;
     } catch (_e) {
       return undefined;
     }
@@ -242,40 +273,69 @@ interface ValueContainer {
   [keys: string]: any;
 }
 
-export const reviver = function reviver(options: Options): any {
-  const refs: { target: string; container: { [keys: string]: any }; replacement: string }[] = [];
-  let root: any;
+interface Reference {
+  target: string;
+  container: ValueContainer;
+  path: string[];
+}
 
-  return function revive(this: any, key: string, value: ValueContainer | string) {
-    // last iteration = root
-    if (key === '') {
-      root = value;
+export const reviver = function reviver(options: Options = defaultOptions): any {
+  // JSON.parse walks up from the leaves. Keep unresolved links on their parent so that
+  // reusing this callback cannot retain or rewrite an earlier parse.
+  const pending = new WeakMap<object, Reference[]>();
 
-      // restore cyclic refs
-      // biome-ignore lint/complexity/noForEach: <explanation>
-      refs.forEach(({ target, container, replacement }) => {
-        const replacementArr = isJSON(replacement)
-          ? JSON.parse(replacement)
-          : replacement.split('.');
-        if (replacementArr.length === 0) {
-          container[target] = root;
-        } else {
-          container[target] = get(root, replacementArr);
+  return function revive(this: ValueContainer, key: string, value: ValueContainer | string) {
+    if (typeof value === 'object' && value !== null) {
+      const refs = pending.get(value);
+      let result = value;
+      if (value.__isConvertedError__) {
+        const { message, ...properties } = value.errorProperties;
+        result = Object.assign(new Error(message), properties);
+        for (const ref of refs ?? []) {
+          // 8.0.0 and 9.0.0 resolved direct links against the empty-key value before
+          // copying the properties onto the Error. New errorReferences are absolute.
+          if (
+            ref.container === value.errorProperties &&
+            ref.path.length &&
+            !ref.path.includes('')
+          ) {
+            const local = get(value.errorProperties[''], ref.path);
+            if (local !== null && typeof local === 'object') {
+              result[ref.target] = local;
+              continue;
+            }
+          }
+          if (ref.container === value.errorProperties || ref.container === value.errorReferences) {
+            ref.container = result;
+          }
         }
-      });
+      }
+
+      if (!refs) {
+        return result;
+      }
+      pending.delete(value);
+
+      // An empty property name can precede the real root. Keep forwarding its links.
+      if (key === '') {
+        for (const ref of refs) {
+          ref.container[ref.target] = ref.path.length ? get(result, ref.path) : result;
+        }
+      }
+
+      const siblings = pending.get(this);
+      if (siblings) {
+        for (const ref of refs) {
+          siblings.push(ref);
+        }
+      } else {
+        pending.set(this, refs);
+      }
+      return result;
     }
 
     if (key === '_constructor-name_') {
       return value;
-    }
-
-    if (isObject<ValueContainer>(value) && value.__isConvertedError__) {
-      // reconstruct the error with its original properties
-      const { message, ...properties } = value.errorProperties;
-      const error = new Error(message);
-      Object.assign(error, properties);
-
-      return error;
     }
 
     if (typeof value === 'string' && value.startsWith('_regexp_') && options.allowRegExp) {
@@ -289,7 +349,11 @@ export const reviver = function reviver(options: Options): any {
     }
 
     if (typeof value === 'string' && value.startsWith('_duplicate_')) {
-      refs.push({ target: key, container: this, replacement: value.replace(/^_duplicate_/, '') });
+      const replacement = value.slice('_duplicate_'.length);
+      const path = isJSON(replacement) ? JSON.parse(replacement) : replacement.split('.');
+      const refs = pending.get(this) ?? [];
+      refs.push({ target: key, container: this, path });
+      pending.set(this, refs);
       return null;
     }
 
