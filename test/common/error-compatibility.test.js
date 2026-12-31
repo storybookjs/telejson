@@ -7,6 +7,46 @@ describe.each([
   ['8.0.0', v8],
   ['9.0.0', v9],
 ])('errors with TeleJSON %s', (_, legacy) => {
+  it('keeps a shallow value first seen inside an inline Error property', () => {
+    const detail = { value: 2 };
+    const shared = { detail };
+    const error = Object.assign(new Error('x'), { shared });
+    const encoded = stringify({ deep: { nested: { shared } }, error, detail }, { maxDepth: 3 });
+
+    const current = parse(encoded);
+    expect(current.deep.nested.shared.detail).toBe('[Object]');
+    expect(current.error.shared).toBe(current.deep.nested.shared);
+    expect(current.detail).toEqual(detail);
+
+    const old = legacy.parse(encoded);
+    expect(old.error.shared.detail).toEqual(detail);
+    expect(old.detail).toEqual(detail);
+  });
+
+  it('keeps later aliases outside nested inline Error properties', () => {
+    const detail = { value: { code: 2 } };
+    const child = [{ detail }];
+    const shared = Object.assign(new Error('nested'), { child, sibling: { detail } });
+    const error = Object.assign(new Error('outer'), { shared, detail });
+    const encoded = stringify(
+      { deep: [[[{ child, shared }]]], error, detail, alias: detail },
+      { maxDepth: 5 }
+    );
+
+    const current = parse(encoded);
+    expect(current.error.shared).toBe(current.deep[0][0][0].shared);
+    expect(current.detail).toEqual(detail);
+    expect(current.error.detail).toBe(current.detail);
+    expect(current.alias).toBe(current.detail);
+
+    const old = legacy.parse(encoded);
+    expect(old.error.shared.child[0].detail.value).toBe('[Object]');
+    expect(old.error.shared.sibling.detail).toEqual(detail);
+    expect(old.error.detail).toEqual(detail);
+    expect(old.detail).toEqual(detail);
+    expect(old.alias).toBe(old.detail);
+  });
+
   it('keeps a previously sent Error readable as a cause', () => {
     const cause = new Error('original');
     const error = new Error('wrapped', { cause });

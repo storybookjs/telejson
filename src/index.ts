@@ -60,6 +60,7 @@ export const replacer = function replacer(options: Options): any {
   let map: Map<any, any>;
   let stack: any[];
   let keys: string[];
+  let inlineCopies: { depth: number; added: unknown[] }[];
   const errorReferences = new WeakMap<object, Record<string, string>>();
 
   return function replace(this: any, key: string, value: any) {
@@ -70,6 +71,7 @@ export const replacer = function replacer(options: Options): any {
         objects = new Map([[value, '[]']]);
         map = new Map();
         stack = [];
+        inlineCopies = [];
 
         return value;
       }
@@ -78,6 +80,13 @@ export const replacer = function replacer(options: Options): any {
       // "The object in which the key was found is provided as the replacer's this parameter." thus one can control the depth
       const origin = map.get(this) || this;
       while (stack.length && origin !== stack[0]) {
+        const copy = inlineCopies[inlineCopies.length - 1];
+        if (copy?.depth === stack.length) {
+          for (const added of copy.added) {
+            objects.delete(added);
+          }
+          inlineCopies.pop();
+        }
         stack.shift();
         keys.pop();
       }
@@ -234,8 +243,13 @@ export const replacer = function replacer(options: Options): any {
       const holder = map.get(converted) ?? converted;
       keys.push(key);
       stack.unshift(holder);
-      if (!found || found === '[]') {
+      if (found && found !== '[]') {
+        // New readers replace this copy with the original, which may have been truncated
+        // by maxDepth. Paths first seen inside the copy are only valid until we leave it.
+        inlineCopies.push({ depth: stack.length, added: [] });
+      } else {
         objects.set(value, JSON.stringify(keys));
+        inlineCopies[inlineCopies.length - 1]?.added.push(value);
       }
       if (value !== holder) {
         map.set(value, holder);
