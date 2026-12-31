@@ -169,6 +169,64 @@ const tests = ({ stringify, parse }) => {
     expect(parsed.cyclic.cyclic.cyclic.cyclic).toBe(parsed);
   });
 
+  it('round-trips a cycle through an empty property name', () => {
+    const root = {};
+    root[''] = { parent: root };
+
+    const parsed = parse(stringify(root));
+    expect(parsed[''].parent).toBe(parsed);
+  });
+
+  it('handles an empty property on a converted class instance', () => {
+    class Item {}
+    const item = new Item();
+    item[''] = { parent: item };
+
+    const parsed = parse(stringify({ item }));
+    expect(parsed.item[''].parent).toBe(parsed.item);
+  });
+
+  it('keeps a shared property on an Error under an empty key', () => {
+    const detail = { code: 1 };
+    const error = Object.assign(new Error('x'), { detail });
+    const parsed = parse(stringify({ detail, '': error }));
+
+    expect(parsed['']).toBeInstanceOf(Error);
+    expect(parsed.detail).toEqual(detail);
+    expect(parsed[''].detail).toBe(parsed.detail);
+  });
+
+  it('keeps an empty-key object when replacer is called without options', () => {
+    const data = { '': { x: 1 } };
+    expect(JSON.stringify(data, dist.replacer())).toBe('{"":{"x":1}}');
+  });
+
+  it('keeps tracking siblings after an Error with an empty property name', () => {
+    const detail = { code: 1 };
+    const error = Object.assign(new Error('x'), { '': detail });
+    const parsed = parse(stringify({ detail, error, alias: detail }));
+
+    expect(parsed.error['']).toBe(parsed.detail);
+    expect(parsed.alias).toBe(parsed.detail);
+  });
+
+  it('round-trips dates and regular expressions with the default replacer and reviver', () => {
+    const data = { '': new Date(0), pattern: /hello/gi };
+    const encoded = JSON.stringify(data, dist.replacer());
+    expect(JSON.parse(encoded, dist.reviver())).toEqual(data);
+  });
+
+  it('preserves references to an empty key when reusing a replacer', () => {
+    const replace = dist.replacer({ maxDepth: 10 });
+    const shared = { value: 1 };
+    const data = { nested: { '': shared }, ref: shared };
+
+    for (let i = 0; i < 2; i++) {
+      const parsed = parse(JSON.stringify(data, replace));
+      expect(parsed.ref).toBe(parsed.nested['']);
+    }
+  });
+
   it('check regExp value', () => {
     const data = { RegExpFruit: /test/g };
 

@@ -55,7 +55,7 @@ function convertUnconventionalData(data: unknown) {
   return wasMutated ? result : data;
 }
 
-export const replacer = function replacer(options: Options): any {
+export const replacer = function replacer(options: Options = defaultOptions): any {
   let objects: Map<any, string>;
   let map: Map<any, any>;
   let stack: any[];
@@ -66,8 +66,10 @@ export const replacer = function replacer(options: Options): any {
 
   return function replace(this: any, key: string, value: any) {
     try {
-      //  very first iteration
-      if (key === '') {
+      // JSON.stringify passes the holder as `this`. Only the initial empty key
+      // belongs to a fresh wrapper outside the current traversal.
+      const origin = map?.get(this) ?? this;
+      if (key === '' && !objects?.has(this) && !stack?.includes(origin)) {
         keys = [];
         objects = new Map([[value, '[]']]);
         map = new Map();
@@ -78,9 +80,6 @@ export const replacer = function replacer(options: Options): any {
         return value;
       }
 
-      // From the JSON.stringify's doc:
-      // "The object in which the key was found is provided as the replacer's this parameter." thus one can control the depth
-      const origin = map.get(this) || this;
       while (stack.length && origin !== stack[0]) {
         const copy = inlineCopies[inlineCopies.length - 1];
         if (copy?.depth === stack.length) {
