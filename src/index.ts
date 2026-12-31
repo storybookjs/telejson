@@ -260,6 +260,19 @@ export const reviver = function reviver(options: Options = defaultOptions): any 
         const { message, ...properties } = value.errorProperties;
         result = Object.assign(new Error(message), properties);
         for (const ref of refs ?? []) {
+          // 8.0.0 and 9.0.0 resolved direct links against the empty-key value before
+          // copying the properties onto the Error. New errorReferences are absolute.
+          if (
+            ref.container === value.errorProperties &&
+            ref.path.length &&
+            !ref.path.includes('')
+          ) {
+            const local = get(value.errorProperties[''], ref.path);
+            if (local !== null && typeof local === 'object') {
+              result[ref.target] = local;
+              continue;
+            }
+          }
           if (ref.container === value.errorProperties || ref.container === value.errorReferences) {
             ref.container = result;
           }

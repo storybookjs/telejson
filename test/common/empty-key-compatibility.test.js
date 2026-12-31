@@ -3,6 +3,15 @@ import * as v8 from 'telejson-v8';
 import * as v9 from 'telejson-v9';
 import { parse, stringify } from '../../dist/index.js';
 
+it('keeps a reference to the root when an empty key contains the same name', () => {
+  const x = { code: 1 };
+  const error = Object.assign(new Error('x'), { detail: x });
+  const result = parse(stringify({ x, '': { x: { code: 2 }, error } }));
+
+  expect(result[''].error.detail).toBe(result.x);
+  expect(result[''].x).toEqual({ code: 2 });
+});
+
 describe.each([
   ['8.0.0', v8],
   ['9.0.0', v9],
