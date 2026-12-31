@@ -569,8 +569,218 @@ const tests = ({ stringify, parse }) => {
 
     const parsed = parse(stringify(err));
 
+    expect(parsed).toBeInstanceOf(Error);
+    expect(parsed.message).toBe('boom');
     expect(parsed.ctx.error).toBeInstanceOf(Error);
     expect(parsed.ctx.error.message).toBe('boom');
+  });
+
+  it('serializes and parses a top-level Error', () => {
+    const err = new Error('Oops');
+    err.stack = 'mocked stack';
+
+    const parsed = parse(stringify(err));
+
+    expect(parsed).toBeInstanceOf(Error);
+    expect(parsed.name).toBe('Error');
+    expect(parsed.message).toBe('Oops');
+    expect(parsed.stack).toBe('mocked stack');
+
+    const custom = new SomeError();
+    const parsedCustom = parse(stringify(custom));
+
+    expect(parsedCustom).toBeInstanceOf(Error);
+    expect(parsedCustom.name).toBe('SomeError');
+    expect(parsedCustom['_constructor-name_']).toBe('SomeError');
+    expect(parsedCustom.message).toBe('Custom error message');
+    expect(parsedCustom.stack).toBe(custom.stack);
+    expect(parsedCustom.cause).toEqual(custom.cause);
+    expect(parsedCustom.aCustomProperty).toBe(true);
+
+    expect(stringify(err, { allowError: false })).toBe('{}');
+  });
+
+  it('preserves references on a root Error with an empty property key', () => {
+    const err = new Error('boom');
+    err.stack = 'mocked stack';
+    const detail = { code: 1 };
+    const shared = { x: 2 };
+    err[''] = { a: 1 };
+    err.detail = detail;
+    err.alias = detail;
+    err.self = err;
+    err.ctx = { a: shared, b: shared };
+
+    const parsed = parse(stringify(err));
+
+    expect(parsed).toBeInstanceOf(Error);
+    expect(parsed['']).toEqual({ a: 1 });
+    expect(parsed.detail).toEqual({ code: 1 });
+    expect(parsed.alias).toBe(parsed.detail);
+    expect(parsed.self).toBe(parsed);
+    expect(parsed.ctx.a).toEqual({ x: 2 });
+    expect(parsed.ctx.b).toBe(parsed.ctx.a);
+    expect(parsed.errorReferences).toBeUndefined();
+  });
+
+  it('restores an undefined stack on a root Error', () => {
+    const err = new Error('boom');
+    err.stack = undefined;
+
+    expect(parse(stringify(err)).stack).toBeUndefined();
+    expect(parse(stringify(err, { allowUndefined: false })).stack).toBeUndefined();
+  });
+
+  it('keeps an enumerable message of any type on a root Error', () => {
+    const body = { code: 422, fields: ['email'] };
+    const err = Object.assign(new Error(), { message: body, body });
+
+    const parsed = parse(stringify(err));
+
+    expect(parsed).toBeInstanceOf(Error);
+    expect(parsed.message).toEqual(body);
+    expect(parsed.body).toBe(parsed.message);
+    expect(Object.keys(parsed)).toEqual(['message', 'body']);
+  });
+
+  it('leaves out what cannot be read from a root Error', () => {
+    const unreadable = {
+      toJSON() {
+        throw new Error('no access');
+      },
+    };
+    const err = Object.assign(new Error('boom', { cause: [unreadable] }), { code: 1 });
+    Object.defineProperty(err, 'stack', {
+      get() {
+        throw new Error('no stack');
+      },
+    });
+
+    const parsed = parse(stringify(err));
+
+    expect(parsed).toBeInstanceOf(Error);
+    expect(parsed.message).toBe('boom');
+    expect(parsed.code).toBe(1);
+    expect(parsed.cause).toBeUndefined();
+    expect(parsed.stack).toBeUndefined();
+  });
+
+  it('keeps an own __proto__ key on a root Error as data', () => {
+    const err = new Error('boom');
+    Object.defineProperty(err, '__proto__', { value: { a: 1 }, enumerable: true });
+
+    const parsed = parse(stringify(err));
+
+    expect(parsed).toBeInstanceOf(Error);
+    expect(Object.getOwnPropertyDescriptor(parsed, '__proto__').value).toEqual({ a: 1 });
+  });
+
+  it('restores the cause of a root Error, without making it enumerable', () => {
+    const cause = { id: BigInt(3) };
+    cause.self = cause;
+    const err = new Error('boom', { cause });
+
+    const parsed = parse(stringify(err));
+
+    expect(parsed.cause.id).toBe(BigInt(3));
+    expect(parsed.cause.self).toBe(parsed.cause);
+    expect(Object.keys(parsed)).toEqual([]);
+    expect(JSON.stringify(parsed)).toBe('{}');
+    expect(parse(stringify(new Error('boom', { cause: 0 }))).cause).toBe(0);
+  });
+
+  it('reads the details of a root Error with the given options', () => {
+    const date = new Date('2019-01-01T00:00:00.000Z');
+    const encoded = stringify(new Error('boom', { cause: date }));
+
+    expect(parse(encoded).cause).toEqual(date);
+    expect(typeof parse(encoded, { allowDate: false }).cause).toBe('string');
+  });
+
+  it('keeps a root Error readable and writable when its message looks like a marker', () => {
+    const parsed = parse(stringify(Object.assign(new Error('_regexp_zz|x'), { code: 1 })));
+
+    expect(parsed).toBeInstanceOf(Error);
+    expect(parsed.code).toBe(1);
+    parsed.message = 'changed';
+    expect(parsed.message).toBe('changed');
+  });
+
+  it('keeps an own __rootError__ property below a root Error', () => {
+    const err = Object.assign(new Error('boom'), { ctx: { __rootError__: 'mine' } });
+
+    expect(parse(stringify(err)).ctx).toEqual({ __rootError__: 'mine' });
+  });
+
+  it('supports using a replacer inside toJSON while it writes a root Error', () => {
+    const replacer = dist.replacer();
+    const err = new Error('boom');
+    err.model = { toJSON: () => JSON.parse(JSON.stringify({ x: 1 }, replacer)) };
+    err.self = err;
+
+    const parsed = parse(JSON.stringify(err, replacer));
+
+    expect(parsed.message).toBe('boom');
+    expect(parsed.model).toEqual({ x: 1 });
+    expect(parsed.self).toBe(parsed);
+  });
+
+  it('applies maxDepth to the cause of a root Error', () => {
+    const cause = { a: { b: {} } };
+    const err = new Error('boom', { cause });
+
+    expect(parse(stringify(err, { maxDepth: 2 })).cause).toEqual(
+      parse(stringify({ cause }, { maxDepth: 2 })).cause
+    );
+    expect(parse(stringify(err, { maxDepth: 0 }))).toBeInstanceOf(Error);
+  });
+
+  it('reads the details of a root Error after everything else was written', () => {
+    let reads = 0;
+    const once = {
+      toJSON() {
+        reads += 1;
+        if (reads > 1) {
+          throw new Error('already read');
+        }
+        return { value: 1 };
+      },
+    };
+    const err = Object.assign(new Error('boom', { cause: once }), { once });
+
+    const parsed = parse(stringify(err));
+
+    expect(parsed.once).toEqual({ value: 1 });
+    expect(parsed.cause).toBeUndefined();
+  });
+
+  it('does not link an Error to the root of an earlier call of the same replacer', () => {
+    const replacer = dist.replacer();
+    const err = new Error('boom');
+    JSON.stringify(err, replacer);
+
+    const parsed = parse(JSON.stringify({ err }, replacer));
+
+    expect(parsed.err).toBeInstanceOf(Error);
+    expect(parsed.err.message).toBe('boom');
+  });
+
+  it('writes a root Error that cannot be copied like any other object', () => {
+    const err = new Error('boom');
+    Object.defineProperty(err, Symbol('bad'), {
+      enumerable: true,
+      get() {
+        throw new Error('no access');
+      },
+    });
+
+    expect(stringify(err)).toBe('{}');
+  });
+
+  it('only revives the root as a root Error', () => {
+    const value = { __rootError__: { message: '["boom"]' }, code: 1 };
+
+    expect(parse(stringify({ value }))).toEqual({ value });
   });
 
   it('parses a literal v9.0.0 payload with Error and _duplicate_', () => {

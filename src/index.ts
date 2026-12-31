@@ -55,6 +55,29 @@ function convertUnconventionalData(data: unknown) {
   return wasMutated ? result : data;
 }
 
+// What a plain copy of an Error lacks. Each value is written as text, so that readers which
+// don't know about it can't trip over markers, links or cycles in it.
+const getErrorDetails = (error: Error, options: Options) => {
+  const details: Record<string, string> = {};
+  const add = (key: string, read: () => unknown) => {
+    try {
+      const value = read();
+      if (value !== undefined && !Object.prototype.propertyIsEnumerable.call(error, key)) {
+        details[key] = JSON.stringify([value], replacer(options));
+      }
+    } catch (_err) {
+      // Leave out what can't be read or written
+    }
+  };
+
+  add('name', () => error.name);
+  add('message', () => error.message);
+  add('stack', () => error.stack);
+  add('cause', () => (error as { cause?: unknown }).cause);
+  add('_constructor-name_', () => error.constructor.name);
+  return details;
+};
+
 export const replacer = function replacer(options: Options = defaultOptions): any {
   let objects: Map<any, string>;
   let map: Map<any, any>;
@@ -63,6 +86,7 @@ export const replacer = function replacer(options: Options = defaultOptions): an
   let inlineCopies: { depth: number; added: unknown[] }[];
   let convertedHolders: Map<object, object>;
   const errorReferences = new WeakMap<object, Record<string, string>>();
+  const rootErrors = new WeakMap<object, Error>();
 
   return function replace(this: any, key: string, value: any) {
     try {
@@ -77,7 +101,25 @@ export const replacer = function replacer(options: Options = defaultOptions): an
         inlineCopies = [];
         convertedHolders = new Map();
 
+        try {
+          if (options.allowError && value instanceof Error) {
+            // Older readers resolve links before converting an Error, so for them the root has
+            // to stay a plain object. Keep the details last, after everything they do know.
+            const holder = { ...value, __rootError__: true };
+            objects.set(holder, '[]');
+            rootErrors.set(holder, value);
+            return holder;
+          }
+        } catch (_err) {
+          // Write an Error that can't be converted as is
+        }
+
         return value;
+      }
+
+      const rootError = rootErrors.get(this);
+      if (key === '__rootError__' && rootError) {
+        return getErrorDetails(rootError, options);
       }
 
       while (stack.length && origin !== stack[0]) {
@@ -177,7 +219,7 @@ export const replacer = function replacer(options: Options = defaultOptions): an
         return '[Object]';
       }
 
-      if (value === this) {
+      if (value === (rootError ?? this)) {
         return `_duplicate_${JSON.stringify(keys)}`;
       }
 
@@ -305,6 +347,30 @@ export const reviver = function reviver(options: Options = defaultOptions): any 
             }
           }
           if (ref.container === value.errorProperties || ref.container === value.errorReferences) {
+            ref.container = result;
+          }
+        }
+      } else if (isObject(value.__rootError__) && key === '' && Object.keys(this).length === 1) {
+        const { __rootError__, ...properties } = value;
+        result = new Error();
+        // The stack of an Error that was sent without one isn't the stack of this new Error.
+        for (const [name, text] of Object.entries({ stack: '[]', ...__rootError__ })) {
+          let detail: unknown;
+          try {
+            [detail] = parse(text as string, options);
+          } catch (_err) {
+            // Leave out what can't be read
+          }
+          Object.defineProperty(result, name, {
+            value: detail,
+            configurable: true,
+            writable: true,
+            enumerable: false,
+          });
+        }
+        Object.defineProperties(result, Object.getOwnPropertyDescriptors(properties));
+        for (const ref of refs ?? []) {
+          if (ref.container === value) {
             ref.container = result;
           }
         }
