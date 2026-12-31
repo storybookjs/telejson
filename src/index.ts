@@ -220,6 +220,8 @@ export const replacer = function replacer(options: Options = defaultOptions): an
 
         map.set(converted, errorProperties);
         map.set(references, errorProperties);
+      } else if (typeof Event !== 'undefined' && value instanceof Event) {
+        converted = convertUnconventionalData(value);
       } else if (
         value?.constructor?.name &&
         value.constructor.name !== 'Object' &&
