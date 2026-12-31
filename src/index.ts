@@ -61,6 +61,7 @@ export const replacer = function replacer(options: Options): any {
   let stack: any[];
   let keys: string[];
   let inlineCopies: { depth: number; added: unknown[] }[];
+  let convertedHolders: Map<object, object>;
   const errorReferences = new WeakMap<object, Record<string, string>>();
 
   return function replace(this: any, key: string, value: any) {
@@ -72,6 +73,7 @@ export const replacer = function replacer(options: Options): any {
         map = new Map();
         stack = [];
         inlineCopies = [];
+        convertedHolders = new Map();
 
         return value;
       }
@@ -185,13 +187,16 @@ export const replacer = function replacer(options: Options): any {
       if (found && !(isError && found === '[]')) {
         const duplicate = `_duplicate_${found}`;
         const references = errorReferences.get(this);
-        if (!references || found === '[]' || stack.includes(map.get(value) ?? value)) {
+        if (!references || found === '[]') {
           return duplicate;
         }
 
         // Older readers copy Error properties before resolving references. Inline the value
-        // for them and put the link on the wrapper so newer readers can restore identity.
+        // where possible and keep the absolute link on the wrapper, including for cycles.
         references[key] = duplicate;
+        if (stack.includes(convertedHolders.get(value) ?? value)) {
+          return null;
+        }
       }
 
       let converted: unknown;
@@ -252,7 +257,8 @@ export const replacer = function replacer(options: Options): any {
         inlineCopies[inlineCopies.length - 1]?.added.push(value);
       }
       if (value !== holder) {
-        map.set(value, holder);
+        // A nested copy of a root Error must not redirect later visits to the root itself.
+        convertedHolders.set(value, holder);
       }
       return converted;
     } catch (_e) {
@@ -286,6 +292,19 @@ export const reviver = function reviver(options: Options = defaultOptions): any 
         const { message, ...properties } = value.errorProperties;
         result = Object.assign(new Error(message), properties);
         for (const ref of refs ?? []) {
+          // 8.0.0 and 9.0.0 resolved direct links against the empty-key value before
+          // copying the properties onto the Error. New errorReferences are absolute.
+          if (
+            ref.container === value.errorProperties &&
+            ref.path.length &&
+            !ref.path.includes('')
+          ) {
+            const local = get(value.errorProperties[''], ref.path);
+            if (local !== null && typeof local === 'object') {
+              result[ref.target] = local;
+              continue;
+            }
+          }
           if (ref.container === value.errorProperties || ref.container === value.errorReferences) {
             ref.container = result;
           }

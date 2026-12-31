@@ -3,10 +3,35 @@ import * as v8 from 'telejson-v8';
 import * as v9 from 'telejson-v9';
 import { parse, stringify } from '../../dist/index.js';
 
+it('keeps new Error references absolute when an empty key contains the same names', () => {
+  const detail = { code: 1 };
+  const error = Object.assign(new Error('x'), { detail });
+  error.self = error;
+  error[''] = { detail: { code: 2 }, error: { code: 3 } };
+
+  const result = parse(stringify({ detail, error }));
+  expect(result.error.detail).toBe(result.detail);
+  expect(result.error.self).toBe(result.error);
+  expect(result.error['']).toEqual(error['']);
+});
+
 describe.each([
   ['8.0.0', v8],
   ['9.0.0', v9],
 ])('errors with TeleJSON %s', (_, legacy) => {
+  it('resumes at root depth after a nested reference to a root Error', () => {
+    const error = new Error('x');
+    error.detail = { code: 1 };
+    error.ctx = { error };
+    error.alias = error.detail;
+    const encoded = stringify(error, { maxDepth: 2 });
+
+    for (const result of [parse(encoded), legacy.parse(encoded)]) {
+      expect(result.detail).toEqual({ code: 1 });
+      expect(result.alias).toBe(result.detail);
+    }
+  });
+
   it('keeps a shallow value first seen inside an inline Error property', () => {
     const detail = { value: 2 };
     const shared = { detail };
