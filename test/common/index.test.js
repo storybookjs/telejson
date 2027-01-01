@@ -216,6 +216,26 @@ const tests = ({ stringify, parse }) => {
     expect(JSON.parse(encoded, dist.reviver())).toEqual(data);
   });
 
+  it('keeps replacer defaults when only maxDepth is set', () => {
+    const data = { date: new Date(0), pattern: /hello/gi, missing: undefined };
+    expect(JSON.stringify(data, dist.replacer({ maxDepth: 10 }))).toBe(stringify(data));
+  });
+
+  it('revives regular expressions when only dates are disabled', () => {
+    const encoded = stringify({ date: new Date(0), pattern: /hello/gi });
+    expect(JSON.parse(encoded, dist.reviver({ allowDate: false }))).toEqual({
+      date: '_date_1970-01-01T00:00:00.000Z',
+      pattern: /hello/gi,
+    });
+  });
+
+  it('uses the same defaults for empty and omitted options', () => {
+    const data = { date: new Date(0), pattern: /hello/gi };
+    const encoded = JSON.stringify(data, dist.replacer({}));
+    expect(encoded).toBe(JSON.stringify(data, dist.replacer()));
+    expect(JSON.parse(encoded, dist.reviver({}))).toEqual(data);
+  });
+
   it('preserves references to an empty key when reusing a replacer', () => {
     const replace = dist.replacer({ maxDepth: 10 });
     const shared = { value: 1 };
