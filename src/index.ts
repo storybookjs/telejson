@@ -55,7 +55,8 @@ function convertUnconventionalData(data: unknown) {
   return wasMutated ? result : data;
 }
 
-export const replacer = function replacer(options: Options = defaultOptions): any {
+export const replacer = function replacer(overrides: Partial<Options> = {}): any {
+  const options: Options = { ...defaultOptions, ...overrides };
   let objects: Map<any, string>;
   let map: Map<any, any>;
   let stack: any[];
@@ -278,7 +279,8 @@ interface Reference {
   path: string[];
 }
 
-export const reviver = function reviver(options: Options = defaultOptions): any {
+export const reviver = function reviver(overrides: Partial<Options> = {}): any {
+  const options: Options = { ...defaultOptions, ...overrides };
   // JSON.parse walks up from the leaves. Keep unresolved links on their parent so that
   // reusing this callback cannot retain or rewrite an earlier parse.
   const pending = new WeakMap<object, Reference[]>();
@@ -395,8 +397,7 @@ const defaultOptions: Options = {
 };
 
 export const stringify = (data: unknown, options: Partial<Options> = {}) => {
-  const mergedOptions: Options = { ...defaultOptions, ...options };
-  return JSON.stringify(convertUnconventionalData(data), replacer(mergedOptions), options.space);
+  return JSON.stringify(convertUnconventionalData(data), replacer(options), options.space);
 };
 
 const mutator = () => {
@@ -432,8 +433,7 @@ const mutator = () => {
 };
 
 export const parse = (data: string, options: Partial<Options> = {}) => {
-  const mergedOptions: Options = { ...defaultOptions, ...options };
-  const result = JSON.parse(data, reviver(mergedOptions));
+  const result = JSON.parse(data, reviver(options));
 
   mutator()(result);
 
